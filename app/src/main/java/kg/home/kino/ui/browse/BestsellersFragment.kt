@@ -25,7 +25,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Бестселлеры tab - horizontal rows, like the site's bestsellers page:
- *   Продолжить просмотр (local) · Популярное сейчас · Новинки · Подборки · bestseller categories
+ *   Продолжить просмотр (local) · Популярное сейчас · Новинки · bestseller categories
  */
 class BestsellersFragment : RowsSupportFragment() {
 
@@ -68,13 +68,11 @@ class BestsellersFragment : RowsSupportFragment() {
                 val popular = async { OcApi.popular() }
                 val newest = async { OcApi.catalog(0, 30) }
                 val best = async { OcApi.bestsellers() }
-                val selections = async { runCatching { OcApi.selections() }.getOrDefault(emptyList()) }
 
                 // Popular and bestseller lists come without oc.kg's own rating - filled in below.
                 val needRating = ArrayList<ArrayObjectAdapter>()
                 addRow(getString(R.string.row_popular), popular.await())?.let { needRating += it }
                 addRow(getString(R.string.row_new), newest.await().movies)
-                addRow(getString(R.string.row_selections), selections.await())
                 best.await().forEach { c -> addRow(c.name, c.movies)?.let { needRating += it } }
 
                 fillLocalRatings(needRating)
