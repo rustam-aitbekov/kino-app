@@ -11,7 +11,7 @@ UI language is Russian; keep user-facing strings in Russian (`res/values/strings
 | | |
 |---|---|
 | TV | Skyworth **43G6**, Android TV **6.0.1 (API 23)**, MediaTek SoC, **armeabi-v7a** (32-bit), 1920×1080, density 320 (xhdpi → 960×540 dp) |
-| IP / adb | **`192.168.0.104:5555`** (home Wi-Fi, PC is on `192.168.0.x`). Connect: `adb connect 192.168.0.104:5555` |
+| IP / adb | **`192.168.0.103:5555`** (home Wi-Fi, PC is on `192.168.0.x`). Connect: `adb connect 192.168.0.103:5555` |
 | adb binary | `C:\Users\rus\AppData\Local\Microsoft\WinGet\Packages\Google.PlatformTools_Microsoft.Winget.Source_8wekyb3d8bbwe\platform-tools\adb.exe` (on PATH as `adb`) |
 | System WebView | **106.0.5249.126** (installed by us; last version for Android 6). Chrome/WebView ≥107 needs Android 7 |
 | Play Store | Updated to **49.6.14** (last for API 23). Official YouTube does **not** support Android 6 |
@@ -82,7 +82,7 @@ ui/
   picker/PickerActivity.kt     launcher "Что смотрим?" → MainActivity.intent(series = false|true)
   browse/MainActivity.kt       shared home for both sites: top bar (logo · 3 tabs · Поиск), tab fragments shown/hidden;
                                focus coming up from content lands on the current tab; Back goes content → tabs → exit
-  browse/BestsellersFragment   OC Бестселлеры (RowsSupportFragment): continue, popular, new, Подборки, bestseller rows
+  browse/BestsellersFragment   OC Бестселлеры (RowsSupportFragment): continue, popular, new, bestseller rows (Подборки has its own tab)
   browse/CatalogFragment       OC Каталог: Сортировка/Жанр/Страна buttons + embedded CatalogGridFragment
   browse/SelectionsFragment    OC Подборки grid
   ts/TsHomeFragment, TsCatalogFragment (Сортировка/Категория/Жанр/Страна/Год), TsSelectionsFragment   TS tabs
