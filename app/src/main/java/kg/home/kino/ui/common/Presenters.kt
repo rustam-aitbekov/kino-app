@@ -61,6 +61,11 @@ class MovieCardPresenter(private val wide: Boolean = false) : Presenter() {
         val card = viewHolder.view as ImageCardView
         val poster: String?
         var fallback: String? = null
+        // Films and shows always take two content lines (even when the year or ratings are missing),
+        // so every card in a row / grid line has the same height. Other cards (selections, continue
+        // watching) keep their natural height; the presenter is shared, so set it on every bind.
+        card.findViewById<TextView>(androidx.leanback.R.id.content_text)?.minLines =
+            if (wide || item is MovieShort) 2 else 1
         when (item) {
             is MovieShort -> {
                 card.titleText = item.name
