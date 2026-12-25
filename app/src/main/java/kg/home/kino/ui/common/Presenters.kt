@@ -88,11 +88,8 @@ class MovieCardPresenter(private val wide: Boolean = false) : Presenter() {
             }
             is TsShow -> {
                 card.titleText = item.name
-                // "2025, Драма, Криминал" / "👍 84  👎 4 · Дубляж"
-                val votes = listOfNotNull(item.likes?.let { "👍 $it" }, item.dislikes?.let { "👎 $it" })
-                    .joinToString("  ").ifBlank { null }
-                val line2 = listOfNotNull(votes, item.voice).joinToString(" · ").ifBlank { null }
-                card.contentText = listOfNotNull(item.info?.let(::fitFirstLine), line2).joinToString("\n")
+                // "2025, Драма, Криминал" / "Дубляж"
+                card.contentText = listOfNotNull(item.info?.let(::fitFirstLine), item.voice).joinToString("\n")
                 poster = item.poster
             }
             is Progress -> {

@@ -11,7 +11,7 @@ UI language is Russian; keep user-facing strings in Russian (`res/values/strings
 | | |
 |---|---|
 | TV | Skyworth **43G6**, Android TV **6.0.1 (API 23)**, MediaTek SoC, **armeabi-v7a** (32-bit), 1920×1080, density 320 (xhdpi → 960×540 dp) |
-| IP / adb | **`192.168.0.103:5555`** (home Wi-Fi, PC is on `192.168.0.x`). Connect: `adb connect 192.168.0.103:5555` |
+| IP / adb | Changes (DHCP): **`192.168.0.101:5555`** on 2026-12-25, `.103` before. "Connection refused" can mean the wrong IP; the model shows as `globe` in `adb devices -l` |
 | adb binary | `C:\Users\rus\AppData\Local\Microsoft\WinGet\Packages\Google.PlatformTools_Microsoft.Winget.Source_8wekyb3d8bbwe\platform-tools\adb.exe` (on PATH as `adb`) |
 | System WebView | **106.0.5249.126** (installed by us; last version for Android 6). Chrome/WebView ≥107 needs Android 7 |
 | Play Store | Updated to **49.6.14** (last for API 23). Official YouTube does **not** support Android 6 |
@@ -75,7 +75,7 @@ data/
   Models.kt          MovieShort (ratingImdb/Kp/Oc), MovieDetails, VideoFile, Person, Genre, Selection, Progress (isSeries), …
   OcApi.kt           oc.kg JSON API client (POST body, see §4), selections(), localRatings() batch, stream URL resolver
   TsModels.kt        TsShow, TsShowDetails, TsSeason/TsEpisode, TsVoice, TsStream, TsSelection, TsFilter/TsFilterOptions
-  TsApi.kt           ts.kg client: HTML scraping (home, /show catalogue, /category, /selection, show page) + episode JSON
+  TsApi.kt           ts.kg client: the site's JSON endpoints (see §5)
   ProgressStore.kt   "continue watching" in SharedPreferences; films keyed by movie id, series by "ts:<slug>" (episode id
                      in fileId); save(force=true) points a series at its next episode (position 0)
 ui/
@@ -158,28 +158,32 @@ TLS: Sectigo chain → USERTrust RSA root, trusted on Android 6 (no custom trust
 
 ---
 
-## 5. TS.KG (implemented in `TsApi`, HTML scraping - fragile if the site changes)
+## 5. TS.KG (implemented in `TsApi`, JSON, no login)
 
-- **JSON endpoints need `X-Requested-With: XMLHttpRequest`**, otherwise they return the HTML page.
-- Episode: `GET /show/episode/episode.json?episode=<id>` → `video.url` (**HLS m3u8** on `daknet1.ts.kg`, no cookies
-  needed), `video.subtitles` (`.vtt`, opt-in like on the site), `duration`, `overlay` (advert, ignored).
-- **No comments on ts.kg** (checked 2026-11-22: none on show/episode pages, nothing in the JS). Shows have 👍/👎 votes
-  (`fa-thumbs-up"></span> N` in the first `app-show-tags`), shown first on the info line of TsDetailsActivity.
-  Listing cards carry them too (parsed in `parseCards`): TS cards are 2 lines, "year, genres" (`fitFirstLine`)
-  then "👍 N  👎 N · voice". News (Новые серии) and search results have no votes.
-- Show page `/show/<slug>`: title `id="h-show-title" data-title data-id`, seasons in `app-show-seasons-section-full`
-  (`data-season="N"`, episode ids in `id="app-show-episode-title-<id>"`), voices box "Выбрать озвучку" (each
-  voice-over is a separate show slug), stills `/shots2/<slug>/N.jpg`.
-- Lists: home `/` (news list = Новые серии, `app-index-shows-new-m`, `app-index-shows-top-m`), `/category/<slug>`,
-  catalogue `/show?categoryId=&genreId=&countryCode=&year=&sortBy=updated|new|a|z` (~51 per page; follow
-  `class="next-page"`). Filter menus are the `<select>`s on `/show`. Cards: `app-shows-item-full` blocks; some
-  selection pages lack `id="shows"` (fallback to `app-shows-container`), titles may be prefixed "1. ".
-- Подборки: `/selection?page=N` (3 pages, ~125), each `/selection/<slug>` lists its shows.
-- Search: `GET /shows/search/<utf8 query>` (XHR) → `[{name: "Рус (Orig)", url: "/show/slug"}]`.
-- Posters `/posters/<slug>.png` 256×204 (5:4), `/posters2/` 2×; **transparent PNGs with the title text on top**,
-  often black, so cards draw them on a light backing (`@color/poster_backing`).
-- Adverts on ts.kg: `/static/MTIzNDU2NzgxMjM0NTY3O…`, `/olol1/…`, tracking `/bad/view|click`, `branding.js`.
-  The app never requests these.
+The site was rebuilt in 2026 (found 2026-12-25): the old HTML markup, `/show/<slug>` pages and
+`/show/episode/episode.json` are gone (the last returns an empty `url`). The app now uses the JSON the site's own
+scripts load. If it breaks again, look for endpoints in `/assets/js/show.js`, `/assets/jsm/p-catalog.js`,
+`catfilter.js`, `p-selection.js`. There is also a server-rendered `/lite` version.
+
+| Endpoint | Returns |
+|---|---|
+| `/home` | `fresh[]` (Новые серии), `new_titles[]`, `top[]` (no slug: taken from `posterURL`), `new_seasons[]`, `kino[]` |
+| `/bymeta?perPage=&page=` | all shows: `items[]{id, slug, name, posterURL}`, `pagination{page, totalPages}` |
+| `/feed-cat?cat=<slug>` | the same for a category. Both take `g` (genre id), `co` (country code), `yr`, `sort` = fresh / pop / year / abc / -abc |
+| `/taxonomy` | `categories[]{alias}`, `genres[]{id}`, `countries[]{cc}` for the filter menus |
+| `/cardmeta?slugs=a,b`, `/voices?slugs=a,b` | year + genres / voice-over for cards (lists lack them); 60 slugs per call works |
+| `/sels`, `/sels/one/<alias>` | Подборки; one selection's `sel.shows[]` |
+| `/lsearch?perPage=&q=` | search: `items[]{slug, name, orig}` |
+| `/showmeta?slug=` | `site_id` (number for the API below), country name; `/resolve?slug=` is the fallback |
+| `/api/v2.0/shows/<id>` | `data.show` (names, genres, `shots`, `voices`: each a separate show), `data.seasons[].episodes[]` (duration in s) |
+| `/api/v2.0/video/<episode id>` | `data.hls` (m3u8, no cookies), `sd`/`hd` MP4 with expiring links, `alts[]` (other servers), `subs[]` |
+
+- Episode ids and slugs are the same as on the old site, so saved progress still works.
+- Subtitles: `subs[]`, or `/sub?u=<MP4 URL with .vtt>` (404 = none). Not yet seen working on a real episode.
+- No comments and no 👍/👎 votes any more. TS cards: "year, genres" (`fitFirstLine`), then the voice-over.
+- Posters `/pic/p/<slug>.png` are **transparent** 512×408 WebP (5:4) with the title text on top, often black, so
+  cards draw them on a light backing (`@color/poster_backing`).
+- The pages carry adverts; the app only calls the endpoints above.
 
 ---
 

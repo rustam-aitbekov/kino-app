@@ -127,7 +127,7 @@ class CatalogGridFragment : VerticalGridSupportFragment() {
         loadMore()
     }
 
-    /** TS.KG: shows a different listing (the Каталог tab's filters build a new /show URL). */
+    /** TS.KG: shows a different listing (the Каталог tab's filters build a new listing URL). */
     fun setTsUrl(url: String) {
         generation++
         items.clear()
