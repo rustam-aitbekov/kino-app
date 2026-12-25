@@ -144,14 +144,15 @@ class TsCatalogFragment : Fragment() {
     }
 
     companion object {
-        private const val DEFAULT_ORDER = "updated"
+        private const val DEFAULT_ORDER = "fresh"
 
-        /** The site's sort buttons (sortBy code to label). */
+        /** The site's sort menu (sort code to label). */
         private val ORDERS = listOf(
-            "updated" to "новые серии",
-            "new" to "новые сериалы",
-            "a" to "А–Я",
-            "z" to "Я–А",
+            "fresh" to "новые серии",
+            "pop" to "популярные",
+            "year" to "новые сериалы",
+            "abc" to "А–Я",
+            "-abc" to "Я–А",
         )
     }
 }

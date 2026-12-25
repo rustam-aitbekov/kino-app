@@ -12,8 +12,8 @@ with a TV remote. Personal use.
 - **Продолжить просмотр:** hold OK on a card to remove it from the row
 - **Film page:** backdrop, poster, ratings (IMDb / КиноПоиск / OC.KG), description, frames, cast, similar films,
   and **Комментарии (N)** with the site's comments (read-only). Film cards show "year · IMDb" and "КП · OC".
-- **Series page:** 👍/👎 votes, seasons as rows of episodes, Продолжить (exact episode and time), voice-over switch,
-  frames. Series cards show "year, genres" and "👍 N 👎 N · voice-over".
+- **Series page:** seasons as rows of episodes, Продолжить (exact episode and time), voice-over switch,
+  frames. Series cards show "year, genres" and the voice-over.
 - **Player:** native ExoPlayer (Media3), straight from the sites' video servers with no website and no advert videos.
   Resumes where you stopped; series continue to the next episode, with a "Следующая серия" button and optional
   subtitles. Remote: OK = pause/play, ←/→ = −10 s / +10 s, ↑/↓ = show controls, Back = hide controls / exit.
@@ -70,9 +70,9 @@ The video URL is read from the file's player page (`pl.php`), skipping the `/bac
 Poster thumbnails exist at 200 px wide in each poster's own aspect ratio (`_120x171` → `_200x285`);
 the exact size the API returns is used as a fallback.
 
-**ts.kg** has no catalogue API, so lists and show pages are read from the HTML (`data/TsApi.kt`). Episodes
-come from `/show/episode/episode.json` (HLS stream + subtitles), the same request the site's player makes.
-ts.kg has no comments.
+**ts.kg** is read through the JSON endpoints its own pages use (`data/TsApi.kt`): `/home`, `/bymeta` and `/feed-cat`
+(catalogue), `/sels` (Подборки), `/lsearch`, `/api/v2.0/shows/<id>`, and `/api/v2.0/video/<episode>` for the HLS stream.
+The full list is in `CLAUDE.md`. ts.kg has no comments.
 
 Both sites are undocumented and can change without notice.
 

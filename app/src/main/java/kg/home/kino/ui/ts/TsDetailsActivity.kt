@@ -73,11 +73,7 @@ class TsDescriptionPresenter : AbstractDetailsDescriptionPresenter() {
         ).joinToString("  ·  ")
 
         val episodes = s.episodes.size
-        // Visitors' votes lead the line, where films show their ratings.
-        val votes = listOfNotNull(s.likes?.let { "👍 $it" }, s.dislikes?.let { "👎 $it" })
-            .joinToString("   ").ifBlank { null }
         val facts = listOfNotNull(
-            votes,
             s.originalName,
             s.category,
             if (s.seasons.size > 1) "Сезонов: ${s.seasons.size}" else null,

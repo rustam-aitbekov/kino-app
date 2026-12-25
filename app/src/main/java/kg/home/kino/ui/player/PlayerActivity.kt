@@ -33,7 +33,6 @@ import kg.home.kino.data.TS_PROGRESS_PREFIX
 import kg.home.kino.data.TsApi
 import kg.home.kino.data.TsEpisode
 import kg.home.kino.data.TsShowDetails
-import kg.home.kino.data.TsStream
 import kg.home.kino.data.VideoFile
 import kotlinx.coroutines.launch
 
@@ -64,7 +63,6 @@ class PlayerActivity : FragmentActivity() {
     private var show: TsShowDetails? = null
     private var episodes: List<TsEpisode> = emptyList()
     private var episodeIndex = -1
-    private var stream: TsStream? = null
     /** False while the next episode's link is being fetched - nothing to save then. */
     private var episodeReady = false
     private var subsOn = false
@@ -161,7 +159,6 @@ class PlayerActivity : FragmentActivity() {
         lifecycleScope.launch {
             try {
                 val st = TsApi.episode(e.id)
-                stream = st
                 episodeIndex = index
                 showTitle(if (episodes.size > 1) "${s.name} — ${e.label}${e.name?.let { ": $it" } ?: ""}" else s.name)
                 nextButton.visibility = if (index < episodes.size - 1) View.VISIBLE else View.GONE
@@ -189,7 +186,7 @@ class PlayerActivity : FragmentActivity() {
                 play(item, startAtMs)
                 episodeReady = true
                 // Remember the episode right away, so "continue" points here even if stopped early.
-                if (startAtMs == 0L && index > 0) saveSeriesProgress(e, 0L, st.durationSeconds * 1000, force = true)
+                if (startAtMs == 0L && index > 0) saveSeriesProgress(e, 0L, e.durationSeconds * 1000, force = true)
             } catch (ex: Exception) {
                 showStatus(getString(R.string.player_error, ex.message ?: ex.javaClass.simpleName), loading = false)
             }
@@ -332,7 +329,7 @@ class PlayerActivity : FragmentActivity() {
         if (isSeries) {
             if (!episodeReady) return
             val e = episodes.getOrNull(episodeIndex) ?: return
-            val duration = p.duration.takeIf { it > 0 } ?: ((stream?.durationSeconds ?: 0L) * 1000)
+            val duration = p.duration.takeIf { it > 0 } ?: (e.durationSeconds * 1000)
             val next = episodes.getOrNull(episodeIndex + 1)
             if (duration > 0 && p.currentPosition > duration * 0.95 && next != null) {
                 // Credits of an episode: "continue" should start the next one.

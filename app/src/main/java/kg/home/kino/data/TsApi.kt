@@ -1,21 +1,25 @@
 package kg.home.kino.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Calendar
 
 /**
- * Client for www.ts.kg (TV series). The site has no public API, so lists and show pages are
- * read from the HTML. Playback uses the same JSON endpoint as the site's own player:
- * /show/episode/episode.json?episode=ID, which returns an HLS link on the video server
- * (no advert videos). The JSON endpoints answer only with "X-Requested-With: XMLHttpRequest".
+ * Client for www.ts.kg (TV series). Uses the JSON endpoints of the site's own pages (the site was
+ * rebuilt in 2026; the old HTML pages and /show/episode/episode.json no longer work). No login.
  */
 object TsApi {
     const val BASE = "https://www.ts.kg"
+    private const val PAGE = 60
 
     /** Categories shown on the home screen, in a TV-friendly order. */
     val categories = listOf(
@@ -55,263 +59,222 @@ object TsApi {
     // ---------------------------------------------------------------- public API
 
     suspend fun home(): Home = withContext(Dispatchers.IO) {
-        val html = get("$BASE/")
-        Home(
-            latest = parseNews(section(html, "id=\"index-page-news-list\"", "id=\"app-index-shows-new\"")),
-            newShows = parseCards(section(html, "id=\"app-index-shows-new-m\"", "role=\"tabpanel\"")),
-            popular = parseCards(section(html, "id=\"app-index-shows-top-m\"", "<footer")),
-        )
+        val o = JSONObject(get("$BASE/home"))
+        // One entry per show, newest first: "2 сезон, 8 серия — LostFilm".
+        val latest = o.optJSONArray("fresh").objects().mapNotNull { n ->
+            val slug = n.optStringOrNull("slug") ?: return@mapNotNull null
+            TsShow(
+                slug = slug,
+                name = n.optStringOrNull("title") ?: return@mapNotNull null,
+                poster = posterUrl(slug),
+                info = n.optStringOrNull("subtitle")?.substringBefore(" — ")?.trim(),
+                voice = n.optStringOrNull("voice"),
+            )
+        }.distinctBy { it.slug }
+        val newShows = shows(o.optJSONArray("new_titles"))
+        val popular = shows(o.optJSONArray("top"))
+        val described = withInfo((newShows + popular).distinctBy { it.slug }).associateBy { it.slug }
+        Home(latest, newShows.map { described[it.slug] ?: it }, popular.map { described[it.slug] ?: it })
     }
 
     /** First page of a category (or of all shows when [category] has no slug). */
-    fun firstPageUrl(category: TsCategory): String =
-        if (category.slug == null) "$BASE/show?sortBy=updated" else "$BASE/category/${category.slug}"
+    fun firstPageUrl(category: TsCategory): String = catalogUrl(TsFilter(categoryId = category.slug))
 
-    /** First page of the catalogue (/show) with the given filters. */
+    /** First page of the catalogue with the given filters. */
     fun catalogUrl(f: TsFilter): String {
         val q = listOfNotNull(
-            f.categoryId?.let { "categoryId=$it" },
-            f.genreId?.let { "genreId=$it" },
-            f.countryCode?.let { "countryCode=" + URLEncoder.encode(it, "UTF-8") },
-            f.year?.let { "year=$it" },
-            "sortBy=" + (f.sortBy ?: "updated"),
+            f.categoryId?.let { "cat=" + encode(it) },
+            f.genreId?.let { "g=" + encode(it) },
+            f.countryCode?.let { "co=" + encode(it) },
+            f.year?.let { "yr=" + encode(it) },
+            f.sortBy?.let { "sort=" + encode(it) },
+            "perPage=$PAGE",
+            "page=1",
         ).joinToString("&")
-        return "$BASE/show?$q"
+        return "$BASE/" + (if (f.categoryId != null) "feed-cat" else "bymeta") + "?" + q
     }
 
-    fun selectionUrl(s: TsSelection) = "$BASE/selection/${s.slug}"
+    fun selectionUrl(s: TsSelection) = "$BASE/sels/one/" + encode(s.slug)
 
     @Volatile
     private var optionsCache: TsFilterOptions? = null
 
-    /** Category / genre / country / year menus of the site's catalogue form. */
+    /** Category / genre / country / year menus of the catalogue. */
     suspend fun filterOptions(): TsFilterOptions = optionsCache ?: withContext(Dispatchers.IO) {
-        val html = get("$BASE/show")
-        fun options(name: String): List<TsOption> {
-            val select = Regex("""<select[^>]*name="$name"[^>]*>(.*?)</select>""", RegexOption.DOT_MATCHES_ALL)
-                .find(html)?.groupValues?.get(1) ?: return emptyList()
-            return Regex("""<option value="([^"]*)"[^>]*>([^<]*)</option>""").findAll(select)
-                .map { TsOption(it.groupValues[1], text(it.groupValues[2]).let(::stripFlag)) }
-                .filter { it.id.isNotEmpty() && it.id != "0" && it.name.isNotEmpty() }
-                .distinctBy { it.id }
-                .toList()
-        }
+        val o = JSONObject(get("$BASE/taxonomy"))
+        fun options(key: String, id: String) = o.optJSONArray(key).objects().mapNotNull { x ->
+            TsOption(x.optStringOrNull(id) ?: return@mapNotNull null, x.optStringOrNull("name") ?: return@mapNotNull null)
+        }.distinctBy { it.id }
+        // The site's names are ambiguous without its menu groups ("Сериалы" = for kids): prefer ours.
+        val ours = categories.filter { it.slug != null }.associate { it.slug to it.name }
         TsFilterOptions(
             // "Новости" and "Тестовая" are site-internal categories.
-            categories = options("categoryId").filter { it.id != "45" && it.id != "36" },
-            genres = options("genreId"),
-            countries = options("countryCode"),
-            years = options("year"),
-        ).also { optionsCache = it }
+            categories = options("categories", "alias").filter { it.id != "novosti" && it.id != "test" }
+                .map { it.copy(name = ours[it.id] ?: it.name) }.sortedBy { it.name },
+            genres = options("genres", "id"),
+            countries = options("countries", "cc"),
+            years = (Calendar.getInstance().get(Calendar.YEAR) downTo 1950).map { TsOption("$it", "$it") },
+        ).also { if (it.categories.isNotEmpty() && it.genres.isNotEmpty()) optionsCache = it }
     }
 
     @Volatile
     private var selectionsCache: List<TsSelection>? = null
 
-    /** All "Подборки" (the /selection list has a few pages). */
+    /** All "Подборки". */
     suspend fun selections(): List<TsSelection> = selectionsCache ?: withContext(Dispatchers.IO) {
-        val out = LinkedHashMap<String, TsSelection>()
-        val re = Regex(
-            """<a href="/selection/([^"/?]+)">\s*<img src="([^"]+)"[^>]*?title="([^"]*)"""",
-        )
-        var page = 1
-        while (page <= 10) {
-            val html = get(if (page == 1) "$BASE/selection" else "$BASE/selection?page=$page")
-            val before = out.size
-            for (m in re.findAll(html)) {
-                val slug = m.groupValues[1]
-                out.getOrPut(slug) { TsSelection(slug, decode(m.groupValues[3]), absolute(m.groupValues[2])) }
-            }
-            if (out.size == before || !html.contains("/selection?page=${page + 1}")) break
-            page++
-        }
-        out.values.toList().also { if (it.isNotEmpty()) selectionsCache = it }
+        JSONArray(get("$BASE/sels")).objects().mapNotNull { s ->
+            TsSelection(
+                slug = s.optStringOrNull("alias") ?: return@mapNotNull null,
+                name = s.optStringOrNull("title") ?: return@mapNotNull null,
+                image = (s.optStringOrNull("coverJpg") ?: s.optStringOrNull("cover"))?.let(::absolute),
+            )
+        }.distinctBy { it.slug }.also { if (it.isNotEmpty()) selectionsCache = it }
     }
 
-    /** "🇦🇺 Австралия" -> "Австралия" (flag emoji don't render on the TV). */
-    private fun stripFlag(s: String): String {
-        val sb = StringBuilder()
-        var i = 0
-        while (i < s.length) {
-            val cp = s.codePointAt(i)
-            if (cp !in 0x1F1E6..0x1F1FF) sb.appendCodePoint(cp)   // regional-indicator letters
-            i += Character.charCount(cp)
-        }
-        return sb.toString().trim()
-    }
-
-    /** One page (about 50 shows) of a listing; follow [TsPage.nextUrl] for more. */
+    /** One page of a listing ([catalogUrl] / [selectionUrl]); follow [TsPage.nextUrl] for more. */
     suspend fun page(url: String): TsPage = withContext(Dispatchers.IO) {
-        val html = get(url)
-        val next = Regex("""class="next-page" href="([^"]+)"""").find(html)?.groupValues?.get(1)
-            ?.let { absolute(decode(it)) }
-        // Most listings mark the grid with id="shows"; some selection pages only with the class.
-        val grid = section(html, "id=\"shows\"", "<footer")
-            .ifEmpty { section(html, "class=\"app-shows-container\"", "<footer") }
-            .ifEmpty { html }
-        TsPage(parseCards(grid), next)
+        val o = JSONObject(get(url))
+        val items = o.optJSONArray("items") ?: o.optJSONObject("sel")?.optJSONArray("shows")
+        val next = o.optJSONObject("pagination")?.let { p ->
+            val page = p.optInt("page", 1)
+            if (page < p.optInt("totalPages", 1)) url.replace(Regex("(?<=[?&]page=)\\d+"), "${page + 1}") else null
+        }
+        TsPage(withInfo(shows(items)), next)
     }
 
     suspend fun search(query: String): List<TsShow> = withContext(Dispatchers.IO) {
-        val json = get("$BASE/shows/search/" + URLEncoder.encode(query, "UTF-8").replace("+", "%20"), xhr = true)
-        val arr = org.json.JSONArray(json)
-        arr.objects().mapNotNull { o ->
-            val slug = slugOf(o.optString("url")) ?: return@mapNotNull null
-            // "Гангстерленд (MobLand)" -> title + original name as the second line
-            val full = o.optString("name")
-            val m = Regex("""^(.*?)\s*\(([^()]*)\)$""").find(full)
-            TsShow(
-                slug = slug,
-                name = m?.groupValues?.get(1)?.ifBlank { null } ?: full,
-                poster = posterUrl(slug),
-                info = m?.groupValues?.get(2),
-            )
-        }
+        val o = JSONObject(get("$BASE/lsearch?perPage=50&q=" + encode(query)))
+        o.optJSONArray("items").objects().mapNotNull { x -> parseShow(x)?.copy(info = x.optStringOrNull("orig")) }
     }
 
     suspend fun show(slug: String): TsShowDetails = withContext(Dispatchers.IO) {
-        val html = get("$BASE/show/$slug")
-        val title = Regex("""id="h-show-title" data-title="([^"]*)" data-id="(\d+)"""").find(html)
+        // The API knows shows by number; showmeta gives it for a slug, plus the country's name.
+        val meta = JSONObject(get("$BASE/showmeta?slug=" + encode(slug)))
+        val id = meta.optStringOrNull("site_id")
+            ?: JSONObject(get("$BASE/resolve?slug=" + encode(slug))).optStringOrNull("site_id")
             ?: throw IOException("сериал не найден")
-        val header = section(html, "<div class=\"app-h\">", "<ul class=\"app-show-tags\">")
-        val tags = section(html, "<ul class=\"app-show-tags\">", "<div class=\"app-show\">")
-        val shots = section(html, "id=\"show-shots\"", "id=\"show-shots-mobile\"")
+        val data = api("/shows/$id")
+        val s = data.optJSONObject("show") ?: throw IOException("сериал не найден")
+        val seasons = parseSeasons(data.optJSONArray("seasons"))
+        val voices = s.optJSONArray("voices").objects().mapNotNull { v ->
+            val alias = v.optStringOrNull("alias") ?: return@mapNotNull null
+            TsVoice(alias.takeIf { it != slug }, v.optStringOrNull("label") ?: return@mapNotNull null, alias == slug)
+        }
+        val episodeVoice = data.optJSONArray("seasons").objects().firstOrNull()
+            ?.optJSONArray("episodes").objects().firstOrNull()
+            ?.optJSONObject("voice")?.optStringOrNull("name")
+        val poster = s.optStringOrNull("posterURL")?.let(::absolute) ?: posterUrl(slug)
 
         TsShowDetails(
-            id = title.groupValues[2],
+            id = id,
             slug = slug,
-            name = decode(title.groupValues[1]),
-            originalName = Regex("""<div class="app-h2">([^<]*)</div>""").find(header)?.groupValues?.get(1)
-                ?.let(::decode)?.ifBlank { null },
-            year = Regex("""<div class="app-h3">\s*(\d{4})""").find(header)?.groupValues?.get(1),
-            voice = Regex("""<div class="text-info">(.*?)</div>""", RegexOption.DOT_MATCHES_ALL).find(header)
-                ?.groupValues?.get(1)?.let(::text)?.ifBlank { null },
-            description = Regex("""<div class="app-show-info">(.*?)</div>""", RegexOption.DOT_MATCHES_ALL).find(html)
-                ?.groupValues?.get(1)?.let(::paragraphs)?.ifBlank { null },
-            category = Regex("""href="/category/[^"]+"><strong>([^<]+)</strong>""").find(tags)?.groupValues?.get(1)
-                ?.let(::decode),
-            genres = Regex("""href="/genre/[^"]+">([^<]+)</a>""").findAll(tags).map { decode(it.groupValues[1]) }.toList(),
-            countries = Regex("""class="app-show-tags-flag"[^>]*title="([^"]+)"""").findAll(tags)
-                .map { decode(it.groupValues[1]) }.toList(),
-            poster = posterUrl(slug),
-            posterLarge = "$BASE/posters2/$slug.png",
-            frames = Regex("""<a href="(/shots2/[^"]+)"""").findAll(shots).map { absolute(it.groupValues[1]) }.toList(),
-            seasons = parseSeasons(html),
-            voices = parseVoices(html),
-            likes = Regex("""fa-thumbs-up"></span>\s*(\d+)""").find(tags)?.groupValues?.get(1)?.toIntOrNull(),
-            dislikes = Regex("""fa-thumbs-down"></span>\s*(\d+)""").find(tags)?.groupValues?.get(1)?.toIntOrNull(),
+            name = s.optStringOrNull("name") ?: slug,
+            originalName = s.optStringOrNull("nameOriginal"),
+            year = s.optStringOrNull("startYear"),
+            voice = voices.firstOrNull { it.active }?.name ?: episodeVoice,
+            description = s.optStringOrNull("description")?.trim(),
+            category = s.optJSONObject("category")?.optStringOrNull("name"),
+            genres = s.optJSONArray("genres").objects().mapNotNull { it.optStringOrNull("name") },
+            countries = listOfNotNull(meta.optStringOrNull("country")),
+            poster = poster,
+            posterLarge = null,   // the normal one is already 512 px wide
+            frames = s.optJSONArray("shots").objects().mapNotNull { it.optStringOrNull("lg")?.let(::absolute) },
+            seasons = seasons,
+            voices = voices,
         )
     }
 
+    /** Video links of an episode; the HLS one has all qualities, the MP4s are the fallback. */
     suspend fun episode(id: String): TsStream = withContext(Dispatchers.IO) {
-        val o = JSONObject(get("$BASE/show/episode/episode.json?episode=$id", xhr = true))
-        val video = o.optJSONObject("video") ?: throw IOException("нет видео")
-        val url = video.optStringOrNull("url") ?: throw IOException("нет ссылки на видео")
+        val v = api("/video/$id")
+        val mp4 = v.optStringOrNull("hd") ?: v.optStringOrNull("sd")
+        val hls = v.optStringOrNull("hls")
+        val url = hls ?: mp4 ?: throw IOException("нет ссылки на видео")
         TsStream(
             url = absolute(url),
-            mimeType = video.optStringOrNull("mimetype"),
-            subtitles = video.optStringOrNull("subtitles")?.let(::absolute),
-            durationSeconds = o.optLong("duration"),
+            mimeType = if (hls != null) "application/x-mpegURL" else null,
+            subtitles = subtitles(v, mp4),
         )
     }
 
-    fun posterUrl(slug: String) = "$BASE/posters/$slug.png"
+    fun posterUrl(slug: String) = "$BASE/pic/p/$slug.png"
 
-    // ---------------------------------------------------------------- HTML parsing
+    // ---------------------------------------------------------------- parsing
 
-    /** Show cards (<div class="app-shows-item-full">) in a piece of a listing page. */
-    private fun parseCards(html: String): List<TsShow> {
-        val out = LinkedHashMap<String, TsShow>()
-        for (block in html.split("<div class=\"app-shows-item-full\">").drop(1)) {
-            val slug = Regex("""href="/show/([^"/?]+)""").find(block)?.groupValues?.get(1) ?: continue
-            val name = Regex("""class="app-shows-card-title">[^<]*<a [^>]*>([^<]*)</a>""").find(block)?.groupValues?.get(1)
-                ?: Regex("""alt="([^"]*)"""").find(block)?.groupValues?.get(1) ?: continue
-            val poster = Regex("""<img src="([^"]+)"""").find(block)?.groupValues?.get(1)
-            val info = Regex("""class="app-shows-card-tooltip">(.*?)</span>""", RegexOption.DOT_MATCHES_ALL).find(block)
-                ?.groupValues?.get(1)?.let(::text)
-                // keep it short: year + first two genres
-                ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.take(3)?.joinToString(", ")
-            val voice = Regex("""fa-microphone"></span>\s*([^<]+)""").find(block)?.groupValues?.get(1)?.trim()
-            val likes = Regex("""fa-thumbs-up"></span>\s*(\d+)""").find(block)?.groupValues?.get(1)?.toIntOrNull()
-            val dislikes = Regex("""fa-thumbs-down"></span>\s*(\d+)""").find(block)?.groupValues?.get(1)?.toIntOrNull()
-            out.getOrPut(slug) {
-                TsShow(slug, decode(name), poster?.let(::absolute) ?: posterUrl(slug), info, voice, likes, dislikes)
+    /** Subtitles: listed in the answer, or a .vtt lying next to the MP4 (most episodes have none). */
+    private fun subtitles(video: JSONObject, mp4: String?): String? {
+        video.optJSONArray("subs").objects().firstNotNullOfOrNull { it.optStringOrNull("url") }
+            ?.let { return absolute(it) }
+        val file = mp4?.substringBefore('?')?.takeIf { it.endsWith(".mp4") } ?: return null
+        val url = "$BASE/sub?u=" + encode(file.removeSuffix(".mp4").removeSuffix("_hd") + ".vtt")
+        return try {
+            url.takeIf { get(it).trimStart('\uFEFF').startsWith("WEBVTT") }
+        } catch (e: IOException) {
+            null   // 404 = no subtitles
+        }
+    }
+
+    private fun shows(a: JSONArray?): List<TsShow> = a.objects().mapNotNull(::parseShow).distinctBy { it.slug }
+
+    private fun parseShow(o: JSONObject): TsShow? {
+        val poster = o.optStringOrNull("posterURL")
+        // The "top" list has no slug field, only the poster's file name.
+        val slug = o.optStringOrNull("slug")
+            ?: poster?.let { Regex("""/([^/?]+)\.png""").find(it)?.groupValues?.get(1) } ?: return null
+        val name = o.optStringOrNull("name") ?: o.optStringOrNull("title") ?: return null
+        return TsShow(slug, name, poster?.let(::absolute) ?: posterUrl(slug))
+    }
+
+    /** Adds "2025, Драма, Криминал" and the voice-over to cards; lists come without them. */
+    private suspend fun withInfo(list: List<TsShow>): List<TsShow> = coroutineScope {
+        list.chunked(PAGE).map { part ->
+            val slugs = encode(part.joinToString(",") { it.slug })
+            val meta = async { optionalJson("$BASE/cardmeta?slugs=$slugs") }
+            val voices = async { optionalJson("$BASE/voices?slugs=$slugs") }
+            part to (meta to voices)
+        }.flatMap { (part, jobs) ->
+            val meta = jobs.first.await()
+            val voices = jobs.second.await()
+            part.map { s ->
+                val m = meta?.optJSONObject(s.slug)
+                val info = listOfNotNull(m?.optStringOrNull("year")) + m?.optJSONArray("genres").strings().take(2)
+                s.copy(info = info.joinToString(", ").ifBlank { null }, voice = voices?.optStringOrNull(s.slug))
             }
         }
-        return out.values.toList()
     }
 
-    /** "Новые серии" list on the home page: show name + "2 сезон, 10 серия". One entry per show. */
-    private fun parseNews(html: String): List<TsShow> {
-        val out = LinkedHashMap<String, TsShow>()
-        val re = Regex(
-            """class="news-link app-news-link" href="/show/([^"/]+)[^"]*"[^>]*>([^<]*)</a>\s*<span class="text-muted clearfix"><small>([^<]*)</small>"""
-        )
-        for (m in re.findAll(html)) {
-            val slug = m.groupValues[1]
-            val info = decode(m.groupValues[3]).substringBefore(" — ").trim()
-            out.getOrPut(slug) { TsShow(slug, decode(m.groupValues[2]).trim(), posterUrl(slug), info) }
-        }
-        return out.values.toList()
-    }
-
-    private fun parseSeasons(html: String): List<TsSeason> {
-        val full = section(html, "class=\"app-show-seasons-section-full\"", "<footer")
-        val epRe = Regex(
-            """<a href="/show/[^"]+" class="text-primary" id="app-show-episode-title-(\d+)"><strong class="app-show-episode-title">([^<]*)</strong>([^<]*)</a>(?:\s*<small class="text-muted">\|\s*([^<]*)</small>)?"""
-        )
-        return full.split("data-season=\"").drop(1).mapNotNull { chunk ->
-            val season = decode(chunk.substringBefore('"'))
-            val episodes = epRe.findAll(chunk).map { m ->
-                TsEpisode(
-                    id = m.groupValues[1],
-                    season = season,
-                    number = decode(m.groupValues[2]).trim(),
-                    name = decode(m.groupValues[3]).trim().removePrefix(":").trim().ifBlank { null },
-                    duration = m.groupValues[4].trim().ifBlank { null },
-                )
-            }.toList()
-            if (episodes.isEmpty()) null else TsSeason(season, episodes)
+    /** For extras: a list is still useful when these fail. */
+    private suspend fun optionalJson(url: String): JSONObject? = withContext(Dispatchers.IO) {
+        try {
+            JSONObject(get(url))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
         }
     }
 
-    private fun parseVoices(html: String): List<TsVoice> {
-        val box = section(html, "Выбрать озвучку", "</div>")
-        if (box.isEmpty()) return emptyList()
-        val re = Regex("""<a href="/show/([^"/]+)" class="btn[^"]*">(.*?)</a>|<button[^>]*active[^>]*>(.*?)</button>""",
-            RegexOption.DOT_MATCHES_ALL)
-        return re.findAll(box).map { m ->
-            if (m.groupValues[1].isNotEmpty()) TsVoice(m.groupValues[1], text(m.groupValues[2]), false)
-            else TsVoice(null, text(m.groupValues[3]), true)
-        }.filter { it.name.isNotBlank() }.toList()
+    private fun parseSeasons(a: JSONArray?): List<TsSeason> = a.objects().mapNotNull { o ->
+        val season = o.optStringOrNull("name") ?: o.optStringOrNull("number") ?: return@mapNotNull null
+        val episodes = o.optJSONArray("episodes").objects().mapNotNull { e ->
+            TsEpisode(
+                id = e.optStringOrNull("id") ?: return@mapNotNull null,
+                season = season,
+                number = e.optStringOrNull("number") ?: e.optStringOrNull("alias") ?: "",
+                name = e.optStringOrNull("name"),
+                durationSeconds = e.optLong("duration"),
+            )
+        }
+        if (episodes.isEmpty()) null else TsSeason(season, episodes)
     }
 
-    /** The part of [html] from [start] up to the next [end] (or the end), or "" if [start] is missing. */
-    private fun section(html: String, start: String, end: String): String {
-        val i = html.indexOf(start)
-        if (i < 0) return ""
-        val j = html.indexOf(end, i + start.length)
-        return if (j < 0) html.substring(i) else html.substring(i, j)
+    /** Site API: {"error": null, "data": {...}}. */
+    private fun api(path: String): JSONObject {
+        val o = JSONObject(get("$BASE/api/v2.0$path"))
+        return o.optJSONObject("data") ?: throw IOException(o.optStringOrNull("error") ?: "пустой ответ")
     }
 
-    private fun slugOf(url: String): String? =
-        Regex("""/show/([^/?"]+)""").find(url)?.groupValues?.get(1)
-
-    /** Tags removed, entities decoded, whitespace collapsed. */
-    private fun text(s: String) = decode(s.replace(Regex("<[^>]+>"), " ")).replace(Regex("\\s+"), " ").trim()
-
-    /** Like [text] but keeps paragraph breaks. */
-    private fun paragraphs(s: String) = s.split(Regex("</p>|<br\\s*/?>"))
-        .map(::text).filter { it.isNotEmpty() }.joinToString("\n\n")
-
-    private fun decode(s: String): String {
-        var r = s.replace("&nbsp;", " ").replace("&quot;", "\"").replace("&#039;", "'").replace("&apos;", "'")
-            .replace("&laquo;", "«").replace("&raquo;", "»").replace("&hellip;", "…").replace("&mdash;", "—")
-            .replace("&ndash;", "–").replace("&lt;", "<").replace("&gt;", ">")
-        r = Regex("&#(\\d+);").replace(r) { m -> m.groupValues[1].toIntOrNull()?.let { Char(it).toString() } ?: m.value }
-        // The site prefixes some voice names with an invisible braille blank (U+2800).
-        return r.replace("&amp;", "&").replace("⠀", "")
-    }
+    private fun encode(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
     fun absolute(path: String): String = when {
         path.startsWith("http://") || path.startsWith("https://") -> path
@@ -320,7 +283,7 @@ object TsApi {
         else -> "$BASE/$path"
     }
 
-    private fun get(url: String, xhr: Boolean = false): String {
+    private fun get(url: String): String {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 15_000
@@ -328,7 +291,7 @@ object TsApi {
             c.setRequestProperty("User-Agent", OcApi.USER_AGENT)
             c.setRequestProperty("Referer", "$BASE/")
             c.setRequestProperty("Accept-Language", "ru")
-            if (xhr) c.setRequestProperty("X-Requested-With", "XMLHttpRequest")
+            c.setRequestProperty("Accept", "application/json")
             val code = c.responseCode
             if (code != 200) throw IOException("HTTP $code")
             return c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
