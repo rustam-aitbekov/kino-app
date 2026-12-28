@@ -11,7 +11,7 @@ with a TV remote. Personal use.
     **Каталог** (Сортировка / Категория / Жанр / Страна / Год) · **Подборки**
 - **Продолжить просмотр:** hold OK on a card to remove it from the row
 - **Film page:** backdrop, poster, ratings (IMDb / КиноПоиск / OC.KG), description, frames, cast, similar films,
-  and **Комментарии (N)** with the site's comments (read-only). Film cards show "year · IMDb" and "КП · OC".
+  and **Комментарии (N)** with the site's comments (read-only). Film cards show the year and the OC.KG rating.
 - **Series page:** seasons as rows of episodes, Продолжить (exact episode and time), voice-over switch,
   frames. Series cards show "year, genres" and the voice-over.
 - **Player:** native ExoPlayer (Media3), straight from the sites' video servers with no website and no advert videos.
@@ -55,20 +55,9 @@ local builds on the TV.
 
 ## How it gets data
 
-**oc.kg** has an internal JSON API (`api.php`), the same one the website uses:
-
-```
-https://oc.kg/api.php?format=json&action[0]=Video.getMovie&movie_id[0]=24030
-```
-
-Methods used: `Video.getBestsellers`, `getPopMovies`, `getCatalog` (offset/size/genre/country/selection/order),
-`getGenres`, `getCountries`, `search`, `getMovie`, `getComments`. Parameter values are encoded like JavaScript's
-`escape()` (Cyrillic as `%uXXXX`) and sent in a POST body (Android 6 rejects `%u` in URLs). See `data/OcApi.kt`.
-The video URL is read from the file's player page (`pl.php`), skipping the `/background/…` advert videos.
-Подборки are read from the site's own page template, since the API only returns their ids.
-
-Poster thumbnails exist at 200 px wide in each poster's own aspect ratio (`_120x171` → `_200x285`);
-the exact size the API returns is used as a fallback.
+**oc.kg** is read through the JSON API its own pages use (`data/OcApi.kt`), under `https://oc.kg/api/v1`: `/films`
+(catalogue), `/films/<id>` and its `/comments`, `/bestsellers`, `/collections` (Подборки), `/facets` (genres and
+countries) and `/search`. `POST /films/<id>/sessions` returns the direct MP4 link. Pictures are `/img/<id>/<width>`.
 
 **ts.kg** is read through the JSON endpoints its own pages use (`data/TsApi.kt`): `/home`, `/bymeta` and `/feed-cat`
 (catalogue), `/sels` (Подборки), `/lsearch`, `/api/v2.0/shows/<id>`, and `/api/v2.0/video/<episode>` for the HLS stream.

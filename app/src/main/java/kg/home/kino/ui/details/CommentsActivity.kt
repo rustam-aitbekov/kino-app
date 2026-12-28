@@ -81,13 +81,15 @@ class CommentsActivity : FragmentActivity() {
         val d = resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()
         val head = commentHeader(c)
-        val text = SpannableStringBuilder(head).append('\n').append(c.text)
-        text.setSpan(StyleSpan(Typeface.BOLD), 0, head.length, 0)
-        text.setSpan(RelativeSizeSpan(0.85f), 0, head.length, 0)
-        text.setSpan(ForegroundColorSpan(ContextCompat.getColor(this, R.color.text_secondary)), 0, head.length, 0)
+        fun styled(body: String) = SpannableStringBuilder(head).append('\n').append(body).apply {
+            setSpan(StyleSpan(Typeface.BOLD), 0, head.length, 0)
+            setSpan(RelativeSizeSpan(0.85f), 0, head.length, 0)
+            setSpan(ForegroundColorSpan(ContextCompat.getColor(this@CommentsActivity, R.color.text_secondary)), 0, head.length, 0)
+        }
 
         val tv = TextView(this).apply {
-            this.text = text
+            text = styled(if (c.spoiler) getString(R.string.comment_spoiler) else c.text)
+            if (c.spoiler) setOnClickListener { text = styled(c.text) }
             setTextColor(ContextCompat.getColor(context, R.color.text_primary))
             textSize = 19f
             setLineSpacing(0f, 1.15f)

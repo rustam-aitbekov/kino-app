@@ -60,7 +60,6 @@ class MovieCardPresenter(private val wide: Boolean = false) : Presenter() {
     override fun onBindViewHolder(viewHolder: ViewHolder, item: Any?) {
         val card = viewHolder.view as ImageCardView
         val poster: String?
-        var fallback: String? = null
         // Films and shows always take two content lines (even when the year or ratings are missing),
         // so every card in a row / grid line has the same height. Other cards (selections, continue
         // watching) keep their natural height; the presenter is shared, so set it on every bind.
@@ -69,12 +68,11 @@ class MovieCardPresenter(private val wide: Boolean = false) : Presenter() {
         when (item) {
             is MovieShort -> {
                 card.titleText = item.name
-                // Narrow card: "2026 · IMDb 7.1" / "КП 7.3 · OC 9.3"
+                // Narrow card: "2026 · IMDb 7.1" / "КП 7.3 · OC 9.3" (oc.kg's lists now only give the OC rating)
                 val line1 = listOfNotNull(item.year, formatRating(item.ratingImdb)?.let { "IMDb $it" }).joinToString(" · ")
                 card.contentText = listOfNotNull(line1.ifBlank { null }, ratingsLine(null, item.ratingKp, item.ratingOc))
                     .joinToString("\n")
                 poster = item.poster
-                fallback = item.posterFallback
             }
             is Selection -> {
                 card.titleText = item.name
@@ -106,14 +104,10 @@ class MovieCardPresenter(private val wide: Boolean = false) : Presenter() {
         }
         val placeholder = ColorDrawable(ContextCompat.getColor(card.context, R.color.surface))
         if (poster != null) {
-            val glide = Glide.with(card.context)
-            glide.load(poster)
+            Glide.with(card.context).load(poster)
                 .diskCacheStrategy(DiskCacheStrategy.ALL)
                 .placeholder(placeholder)
-                .error(
-                    if (fallback != null && fallback != poster) glide.load(fallback).centerCrop().error(placeholder)
-                    else glide.load(placeholder)
-                )
+                .error(placeholder)
                 .centerCrop()
                 .into(card.mainImageView)
         } else {

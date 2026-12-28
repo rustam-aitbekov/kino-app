@@ -118,15 +118,13 @@ class CatalogFragment : Fragment() {
     }
 
     companion object {
-        /** The site's sort menu (order code to label); "Лучшие (мои)" needs an account, so it's left out. */
+        /** The site's sort codes and our labels; null is its default, "added". */
         private val ORDERS = listOf(
             null to "последние добавленные",
-            "1" to "новинки (по году)",
-            "2" to "лучшие по IMDb",
-            "9" to "лучшие по КиноПоиску",
-            "3" to "лучшие по оценкам OC.KG",
-            "8" to "в центре внимания",
-            "6" to "хиты",
+            "year" to "новинки (по году)",
+            "rating" to "лучшие по оценкам OC.KG",
+            "trending" to "в центре внимания",
+            "popular" to "хиты",
         )
     }
 }
