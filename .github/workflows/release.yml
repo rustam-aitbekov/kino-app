@@ -4,7 +4,11 @@
 # The APK must be signed with the same key as the copy installed on the TV, otherwise Android refuses to
 # update it. The release build uses the debug signing config, so the owner's debug keystore is stored in
 # the repo secret DEBUG_KEYSTORE_BASE64 (base64 of %USERPROFILE%\.android\debug.keystore) and restored
-# to ~/.android/debug.keystore, the default path AGP reads it from.
+# into ANDROID_USER_HOME, which tells AGP where to read it. (Without that variable AGP did not use the
+# restored key on the runner and silently made a new one for every build.) "Check the signature" stops
+# the release if the APK has any other key.
+#
+# To test the build without publishing: gh workflow run release.yml --ref <branch> -f publish=false
 name: Release APK
 
 on:
@@ -12,6 +16,11 @@ on:
     types: [closed]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a GitHub Release (off = only build and check the signature)
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -28,6 +37,8 @@ jobs:
     env:
       # the commit the merge put on main, or the current commit for a manual run
       RELEASE_SHA: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+      # SHA-256 of the certificate in the owner's debug keystore (public, it's in every APK)
+      CERT_SHA256: 641904d12ab7524ebcd7965f86db9c8df6016e19a1e8f57ff956e35c042db8c5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,13 +60,25 @@ jobs:
             echo "::error::Secret DEBUG_KEYSTORE_BASE64 is missing - the APK would not install over the TV's copy."
             exit 1
           fi
-          mkdir -p ~/.android
-          echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > ~/.android/debug.keystore
+          dir="$RUNNER_TEMP/android-home"
+          mkdir -p "$dir"
+          echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > "$dir/debug.keystore"
+          echo "ANDROID_USER_HOME=$dir" >> "$GITHUB_ENV"
 
       - name: Build release APK
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --console=plain
+
+      - name: Check the signature
+        run: |
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          certs=$("$apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk)
+          echo "$certs"
+          if ! grep -q "$CERT_SHA256" <<< "$certs"; then
+            echo "::error::The APK is not signed with the owner's key, so it would not install over the TV's copy."
+            exit 1
+          fi
 
       - name: Name the APK
         id: apk
@@ -65,6 +88,7 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "kino-1.0.$count.apk"
 
       - uses: softprops/action-gh-release@v2
+        if: github.event_name == 'pull_request' || inputs.publish
         with:
           tag_name: v${{ steps.apk.outputs.version }}
           name: Кино ${{ steps.apk.outputs.version }}
