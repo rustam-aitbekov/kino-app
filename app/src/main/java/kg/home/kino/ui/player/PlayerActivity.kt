@@ -121,7 +121,7 @@ class PlayerActivity : FragmentActivity() {
                 file = f
                 showTitle(if (m.files.size > 1) "${m.name} — ${f.name}" else m.name)
 
-                val url = OcApi.streamUrl(f)
+                val url = OcApi.streamUrl(m.id, f)
                 val startAt = if (resume) progressStore.get(m.id)?.takeIf { it.fileId == f.id }?.positionMs ?: 0L else 0L
                 play(MediaItem.fromUri(url), startAt)
             } catch (e: Exception) {

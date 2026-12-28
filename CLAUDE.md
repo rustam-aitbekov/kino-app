@@ -11,7 +11,7 @@ UI language is Russian; keep user-facing strings in Russian (`res/values/strings
 | | |
 |---|---|
 | TV | Skyworth **43G6**, Android TV **6.0.1 (API 23)**, MediaTek SoC, **armeabi-v7a** (32-bit), 1920×1080, density 320 (xhdpi → 960×540 dp) |
-| IP / adb | Changes (DHCP): **`192.168.0.101:5555`** on 2026-12-25, `.103` before. "Connection refused" can mean the wrong IP; the model shows as `globe` in `adb devices -l` |
+| IP / adb | Changes (DHCP): **`192.168.0.105:5555`** on 2026-12-28, `.101` and `.103` before. "Connection refused" can mean the wrong IP; the model shows as `globe` in `adb devices -l` |
 | adb binary | `C:\Users\rus\AppData\Local\Microsoft\WinGet\Packages\Google.PlatformTools_Microsoft.Winget.Source_8wekyb3d8bbwe\platform-tools\adb.exe` (on PATH as `adb`) |
 | System WebView | **106.0.5249.126** (installed by us; last version for Android 6). Chrome/WebView ≥107 needs Android 7 |
 | Play Store | Updated to **49.6.14** (last for API 23). Official YouTube does **not** support Android 6 |
@@ -73,7 +73,7 @@ lifecycle 2.8.7, fragment 1.8.5, core-ktx 1.15.0. Check minSdk ≤ 23 before add
 ```
 data/
   Models.kt          MovieShort (ratingImdb/Kp/Oc), MovieDetails, VideoFile, Person, Genre, Selection, Progress (isSeries), …
-  OcApi.kt           oc.kg JSON API client (POST body, see §4), selections(), localRatings() batch, stream URL resolver
+  OcApi.kt           oc.kg JSON API client (see §4), selections(), comments(), streamUrl()
   TsModels.kt        TsShow, TsShowDetails, TsSeason/TsEpisode, TsVoice, TsStream, TsSelection, TsFilter/TsFilterOptions
   TsApi.kt           ts.kg client: the site's JSON endpoints (see §5)
   ProgressStore.kt   "continue watching" in SharedPreferences; films keyed by movie id, series by "ts:<slug>" (episode id
@@ -88,9 +88,8 @@ ui/
   ts/TsHomeFragment, TsCatalogFragment (Сортировка/Категория/Жанр/Страна/Год), TsSelectionsFragment   TS tabs
   ts/TsDetailsActivity         show page: actions (Смотреть / Продолжить / Озвучка), one row per season, frames
   details/…                    OC film page (DetailsSupportFragment); DescriptionPresenter shows IMDb · КиноПоиск · OC.KG;
-                               "Комментарии (N)" is the last action button (only when N > 0; the count loads after the
-                               page) and opens details/CommentsActivity: full-text list, newest first, ScrollView of
-                               focusable TextViews so the remote moves comment by comment
+                               "Комментарии (N)" is the last action button (only when N > 0) and opens details/CommentsActivity: full-text list, newest first, ScrollView of
+                               focusable TextViews so the remote moves comment by comment; spoilers open on OK
   grid/GridActivity.kt         full-screen grid (genre / selection / TS category); CatalogGridFragment also embedded in tabs
   search/SearchActivity.kt     own on-screen keyboard (RU/EN/123) + results grid; no voice search
   player/PlayerActivity.kt     ExoPlayer; films (MP4) and TS episodes (HLS + optional VTT subtitles), auto next episode
@@ -107,8 +106,8 @@ ui/
 ```
 Themes: `res/values/themes.xml` (Theme.Kino.* on top of Theme.Leanback.*). Brand red `#E53935`, TS blue `#1E88E5`.
 
-Film cards: line 1 "2026 · IMDb 7.1", line 2 "КП 7.3 · OC 9.3" (owner's chosen order). Popular/bestseller lists lack the
-OC rating; BestsellersFragment fills it in afterwards via `OcApi.localRatings` (batched getMovie, 20 per request).
+Film cards: line 1 "2026 · IMDb 7.1", line 2 "КП 7.3 · OC 9.3" (owner's chosen order). Since the December 2026 rebuild
+oc.kg's lists give only the OC rating, so cards show the year and "OC 9.3"; IMDb and КиноПоиск are on the film page only.
 
 Remote handling in the player (`PlayerActivity.dispatchKeyEvent`): with the controller hidden, **←/→ seek ±10 s**,
 **OK** pause/play, **↑/↓** show the controller. With it shown, default PlayerView focus handling applies (time bar
@@ -118,42 +117,26 @@ buttons; MEDIA_NEXT also skips. While our "Подготовка видео…" b
 
 ---
 
-## 4. oc.kg API (reverse-engineered, undocumented, can change)
+## 4. oc.kg API (undocumented, can change)
 
-Endpoint: `https://oc.kg/api.php?format=json&action[0]=<Method>&<param>[0]=<value>`
-Response: `{"json":[{"status":200,"message":null,"response":{...}}]}`. No login or cookies needed.
+The site was rebuilt in December 2026 (SvelteKit; found 2026-12-28). The old `api.php` and its `pl.php` player links are
+gone (410). The app now uses `https://oc.kg/api/v1`, the API the site's own pages call: plain JSON, UTF-8 parameters,
+no login or cookies. Film ids are unchanged. If it breaks again, look for paths in `/_app/immutable/**/*.js`; every page also
+serves its data at `<page>/__data.json` (SvelteKit's index-packed format). Errors: `{code, message (Russian), field}`.
 
-**Encoding gotcha:** parameter values are encoded like JS `escape()`: Cyrillic as **`%uXXXX`**, `+`→`%2B`
-(`OcApi.jsEscape`), as the site's JsHttpRequest does. **Send them in a POST body** (`OcApi.call`): Android 6's
-`java.net.URL` rejects `%u` in a URL ("Invalid % sequence"), which broke Russian search. (Tested 2026-11-21: plain
-UTF-8 `%D0%BE…` now returns the same results too.) `localRatings()` still uses GET (ids are ASCII).
+| Endpoint | Returns |
+|---|---|
+| `/films?limit=&page=&sort=&genre=&country=` | `items[]`, `total`, `page`, `pages`. `limit` 60 works, 100 is refused (422). `sort` = added (default) / year / rating / trending / popular; no IMDb or KinoPoisk sort any more |
+| `/films/<id>` | `credits[]`, `external[]` (imdb, kinopoisk), `parts[]` (files: id, title, seconds), `frames[]`, `similar[]`, `comments` (count) |
+| `/films/<id>/comments?sort=new&cursor=` | `items[]{author, body, parentId, spoiler, score, createdAt}`, `nextCursor` (20 per page) |
+| `POST /films/<id>/sessions` `{"assetId": <part id>}` | `url` = direct MP4 on `https://p1.oc.kg:8082/video/…`. Needs `Origin: https://oc.kg`, otherwise 403 `bad_origin` |
+| `/bestsellers` | `shelves[]{title, films[7]}` |
+| `/collections?cursor=`, `/collections/<id>` | Подборки (24 per page, `posters[]`); one with all its `films[]` |
+| `/facets` | `genres[]`, `countries[]` with ids and counts |
+| `/search?q=` | `films[]`, `people[]`, `series[]`, `collections[]` |
 
-**Подборки:** `getSelections` returns only ids, so `OcApi.selections()` parses `TEMPLATES.SELECTION` (id, image,
-title) from the oc.kg home page HTML. Films of one selection: `getCatalog` with `selection=<id>`.
-Sort codes for `order`: 0 newest added, 1 by year, 2 IMDb, 9 KinoPoisk, 3 local (OC), 8 trending, 6 hits (4 = personal, needs login).
-
-| Method | Params | Notes |
-|---|---|---|
-| `Video.getBestsellers` | none | `bestsellers[]{name, movies[6]}`, 10 categories |
-| `Video.getPopMovies` | none | `movies[]` with description, ratings |
-| `Video.getCatalog` | `offset`, `size`, `genre`, `selection`, `country`, `order` | `{total, movies[]}`, newest first by default (≈5.8k films) |
-| `Video.getGenres` / `getCountries` | none | `{id, name, count}` |
-| `Video.search` | `query` | `{movies[], persones[]}` (covers are tiny 40×60) |
-| `Video.getComments` | `movie_id` | `comments[]{user_name, text (may contain <br>), created_at, to_user_name, votes}`, oldest first; read-only (posting needs login) |
-| `Video.getMovie` | `movie_id` | full details: `covers[{original,thumbnail}]`, `persones[]{roles}`, `files[]`, `other_movies[]` |
-| others seen in `/js/LMS/Video/Action.js` | | getPerson(person_id), getRandomMovie, hitMovie, getSelections (returns `["1"]`, not useful) |
-
-**Files / streams:** `files[]` is a tree (`is_dir`, `childs`); `OcApi.flattenFiles` flattens it. Each file has
-`links.license` = `pl.php?player=ftp&uid=…&movieid=…&fileid=…&v=<hash>` and `path`
-(`/home/video/video/a/25/X.mp4`). The **direct MP4** is in `pl.php` as `src: "https://p1.oc.kg:8082/video/…mp4?an=1"`.
-That page also lists advert videos under `/background/…`, which the app skips. Fallback:
-`https://p1.oc.kg:8082` + path minus `/home/video` + `?an=1`. Streams are H.264/AAC MP4, served without cookies
-(Referer `https://oc.kg/` is sent anyway).
-
-**Images:** thumbnails are `/media/thumbnails/x/y/<hash>_<W>x<H>.jpg`. Only some sizes exist. A **200-px-wide
-version exists at the poster's own aspect ratio** (`_120x171` → `_200x285`, `_120x180` → `_200x300`);
-see `OcApi.poster()`. Arbitrary sizes 404. The exact API size is the fallback (`MovieShort.posterFallback`).
-Frames: `/media/frames/…/frame-NNNNN.jpg` (full-size stills, used as the details backdrop).
+**Images:** `/img/<id>/<width>` (WebP); widths 120/200/300/440/600, frames also 720. Others are 404.
+**Streams:** H.264/AAC MP4 with range requests, no cookies.
 TLS: Sectigo chain → USERTrust RSA root, trusted on Android 6 (no custom trust needed).
 
 ---

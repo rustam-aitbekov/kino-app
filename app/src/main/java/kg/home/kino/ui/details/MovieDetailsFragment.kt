@@ -39,8 +39,6 @@ class MovieDetailsFragment : DetailsSupportFragment() {
 
     private lateinit var movieId: String
     private var movie: MovieDetails? = null
-    /** Number of visitors' comments; 0 until loaded (and when there are none). */
-    private var commentCount = 0
     private lateinit var progressStore: ProgressStore
     private val overviewPresenter = FullWidthDetailsOverviewRowPresenter(DescriptionPresenter()).apply {
         initialState = FullWidthDetailsOverviewRowPresenter.STATE_HALF
@@ -85,16 +83,7 @@ class MovieDetailsFragment : DetailsSupportFragment() {
                 show(m)
             } catch (e: Exception) {
                 Toast.makeText(requireContext(), getString(R.string.load_error, e.message), Toast.LENGTH_LONG).show()
-                return@launch
             }
-            // Comments are only counted here, after the page is up, so they don't slow it down.
-            // The "Комментарии (N)" button appears once the count is known (none = no button).
-            commentCount = try {
-                OcApi.comments(movieId).size
-            } catch (e: Exception) {
-                0
-            }
-            movie?.let { updateActions(it) }
         }
     }
 
@@ -142,8 +131,8 @@ class MovieDetailsFragment : DetailsSupportFragment() {
             }
         }
         // SparseArrayObjectAdapter orders by key, so this stays the last button.
-        if (commentCount > 0) {
-            actions.set(ACTION_COMMENTS, Action(ACTION_COMMENTS.toLong(), getString(R.string.action_comments, commentCount)))
+        if (m.commentCount > 0) {
+            actions.set(ACTION_COMMENTS, Action(ACTION_COMMENTS.toLong(), getString(R.string.action_comments, m.commentCount)))
         }
     }
 

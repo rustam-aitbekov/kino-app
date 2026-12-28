@@ -8,15 +8,13 @@ data class MovieShort(
     val name: String,
     val internationalName: String?,
     val year: String?,
-    /** Poster at 200x300 (absolute URL), or null. */
+    /** Poster (absolute URL), or null. */
     val poster: String?,
     val description: String? = null,
     val ratingImdb: String? = null,
     val ratingKp: String? = null,
     /** oc.kg's own visitor rating. */
     val ratingOc: String? = null,
-    /** The size the API returned - not every film has a 200x300 version. */
-    val posterFallback: String? = null,
 ) : Serializable
 
 data class Category(val name: String, val movies: List<MovieShort>)
@@ -26,7 +24,7 @@ data class Genre(val id: String, val name: String, val count: Int)
 /** Special tile in the genres row that opens the full catalogue. */
 object AllMoviesTile
 
-/** A visitor's comment on an oc.kg film. [createdAt] is "2013-01-05 23:22:23". */
+/** A visitor's comment on an oc.kg film. [createdAt] is "2013-01-05T23:22:23.000Z". */
 data class Comment(
     val id: String,
     val user: String,
@@ -35,6 +33,8 @@ data class Comment(
     /** Set when the comment is a reply to someone. */
     val toUser: String?,
     val votes: Int,
+    /** The author marked it as giving the plot away. */
+    val spoiler: Boolean = false,
 ) {
     /** "05.01.2013" */
     val date: String?
@@ -57,14 +57,9 @@ data class Person(
 data class VideoFile(
     val id: String,
     val name: String,
-    /** Relative player page link, e.g. "pl.php?player=ftp&...". */
-    val license: String?,
-    /** Server path, e.g. "/home/video/video/a/25/Film.mp4" (fallback for building the stream URL). */
-    val path: String?,
     val durationSeconds: Long,
+    /** "1:44:59" */
     val durationText: String?,
-    val videoInfo: String?,
-    val audioInfo: String?,
 )
 
 data class MovieDetails(
@@ -87,6 +82,7 @@ data class MovieDetails(
     val files: List<VideoFile>,
     val persons: List<Person>,
     val similar: List<MovieShort>,
+    val commentCount: Int,
 ) {
     fun toShort() = MovieShort(id, name, internationalName, year, posterThumb, description, ratingImdb, ratingKp, ratingOc)
 }
